@@ -80,7 +80,7 @@ jobs:
         id: signed
         if: env.ASC_KEY_ID != '' && env.ASC_KEY_P8 != '' && env.APPLE_TEAM_ID != '' && steps.unsigned.outcome == 'success' && (github.event_name == 'push' || inputs.testflight)
         continue-on-error: true
-        run: ci/testflight.sh
+        run: bash ci/testflight.sh
 
       - name: Итоги
         if: always()
