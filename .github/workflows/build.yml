@@ -15,9 +15,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: ios-build
-  cancel-in-progress: false
 
 env:
   BUILD_NUMBER: ${{ github.run_number }}
@@ -60,8 +57,25 @@ jobs:
           if [ -n "${APPLE_TEAM_ID:-}" ]; then
             sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"$APPLE_TEAM_ID\"/" project.yml
           fi
+          # SDK очков 1.1.1 собран Swift 6.4. На машинах со старым Xcode собираем без него:
+          # голос работает, отключается только камера очков.
+          SV=$(swift --version 2>&1 | grep -oE 'Swift version [0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+' | head -1)
+          echo "swift=$SV" | tee -a out/toolchain.txt
+          if ! python3 -c "import sys; sys.exit(0 if tuple(map(int,'$SV'.split('.'))) >= (6,4) else 1)"; then
+            echo "glasses_sdk=off (Swift $SV < 6.4)" | tee -a out/toolchain.txt
+            python3 - <<'PY'
+          import re
+          s = open("project.yml").read()
+          s = re.sub(r"\npackages:\n(?:  .*\n)+", "\n", s)
+          s = re.sub(r"    dependencies:\n(?:      .*\n)+", "", s)
+          open("project.yml", "w").write(s)
+          PY
+          else
+            echo "glasses_sdk=on" | tee -a out/toolchain.txt
+          fi
+          cat project.yml
           xcodegen generate
-          xcodebuild -resolvePackageDependencies -project Linza.xcodeproj -scheme Linza 2>&1 | tail -20 | tee out/packages.txt
+          xcodebuild -resolvePackageDependencies -project Linza.xcodeproj -scheme Linza 2>&1 | tail -20 | tee out/packages.txt || true
 
       - name: Сборка без подписи
         id: unsigned
