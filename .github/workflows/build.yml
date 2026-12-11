@@ -57,7 +57,7 @@ jobs:
           if [ -n "${APPLE_TEAM_ID:-}" ]; then
             sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"$APPLE_TEAM_ID\"/" project.yml
           fi
-          # SDK очков 1.1.1 читается Swift 6.3+ (Xcode 26.4+). На машинах со старым Xcode собираем без него:
+          # SDK очков 1.1.x читается Swift 6.3+ (Xcode 26.4+). На машинах со старым Xcode собираем без него:
           # голос работает, отключается только камера очков.
           SV=$(swift --version 2>&1 | grep -oE 'Swift version [0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+' | head -1)
           echo "swift=$SV" | tee -a out/toolchain.txt
