@@ -251,6 +251,7 @@ struct SettingsView: View {
         LabeledContent("Готовы к съёмке", value: glasses.deviceReady ? "да" : "нет — наденьте очки")
         if glasses.registered {
           Button("Разрешить доступ к камере") { Task { _ = await glasses.requestCameraPermission() } }
+          Button("Диагностика очков") { Task { glasses.message = await glasses.diagnostics() } }
           Button {
             Task { await shootTest() }
           } label: {

@@ -110,6 +110,32 @@ final class Glasses: ObservableObject {
     #endif
   }
 
+  /// Что SDK знает об очках: для поиска причин, почему камера недоступна.
+  func diagnostics() async -> String {
+    #if canImport(MWDATCore)
+    guard Self.configured else { return "SDK не запущен: \(Self.configureError)" }
+    let w = Wearables.shared
+    var lines = ["Регистрация: \(w.registrationState)"]
+    let cam = (try? await w.checkPermissionStatus(.camera)).map { "\($0)" } ?? "ошибка проверки"
+    lines.append("Доступ к камере: \(cam)")
+    lines.append("Активные очки: \(selector?.activeDevice != nil ? "есть" : "нет")")
+    if w.devices.isEmpty { lines.append("Очков в списке SDK нет") }
+    for id in w.devices {
+      guard let d = w.deviceForIdentifier(id) else { lines.append("\(id): нет данных"); continue }
+      lines.append("""
+      \(d.nameOrId()) (\(d.deviceType()))
+      связь: \(d.linkState)
+      совместимость: \(d.compatibility().displayString)
+      надеты: \(d.donState), дужки: \(d.hingeState)
+      батарея: \(d.batteryLevel.map { "\($0)%" } ?? "?"), нагрев: \(d.thermalLevel)
+      """)
+    }
+    return lines.joined(separator: "\n")
+    #else
+    return "Камера очков недоступна в этой сборке"
+    #endif
+  }
+
   /// Запрашивает доступ к камере (открывает Meta AI). Вызывать только с открытым приложением.
   func requestCameraPermission() async -> Bool {
     #if canImport(MWDATCore)
