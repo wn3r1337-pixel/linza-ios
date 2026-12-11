@@ -1,4 +1,5 @@
 name: Сборка iOS
+# Запускается на каждый push в main и вручную из вкладки Actions.
 
 on:
   push:
