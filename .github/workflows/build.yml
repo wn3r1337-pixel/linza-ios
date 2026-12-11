@@ -1,0 +1,122 @@
+name: Сборка iOS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Загрузить в TestFlight (нужны секреты App Store Connect)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+env:
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          ls -d /Applications/Xcode*.app | tee out/xcodes.txt
+          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          { xcodebuild -version; swift --version; sw_vers; } 2>&1 | tee out/toolchain.txt
+
+      - name: Проект
+        run: |
+          set -euo pipefail
+          brew install xcodegen >/dev/null 2>&1 || true
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')
+          BID="${BUNDLE_ID_VAR:-io.github.$OWNER.linza}"
+          echo "BUNDLE_ID=$BID" >> "$GITHUB_ENV"
+          sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: app.linza.glasses/PRODUCT_BUNDLE_IDENTIFIER: $BID/" project.yml
+          if [ -n "${APPLE_TEAM_ID:-}" ]; then
+            sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"$APPLE_TEAM_ID\"/" project.yml
+          fi
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project Linza.xcodeproj -scheme Linza 2>&1 | tail -20 | tee out/packages.txt
+
+      - name: Сборка без подписи
+        id: unsigned
+        continue-on-error: true
+        run: |
+          set +e
+          xcodebuild -project Linza.xcodeproj -scheme Linza -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER build > build-unsigned.log 2>&1
+          rc=$?
+          grep -E "error:|fatal error|warning: .*(Sendable|isolat|deprecated)" build-unsigned.log | sort -u | head -300 > out/unsigned-errors.txt || true
+          tail -150 build-unsigned.log > out/unsigned-tail.txt
+          if [ $rc -ne 0 ]; then exit $rc; fi
+          APP=build/dd/Build/Products/Release-iphoneos/Linza.app
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../../out/Linza-unsigned.ipa Payload)
+          ls -la out/Linza-unsigned.ipa
+
+      - name: Подпись и TestFlight
+        id: signed
+        if: env.ASC_KEY_ID != '' && env.ASC_KEY_P8 != '' && env.APPLE_TEAM_ID != '' && steps.unsigned.outcome == 'success' && (github.event_name == 'push' || inputs.testflight)
+        continue-on-error: true
+        run: ci/testflight.sh
+
+      - name: Итоги
+        if: always()
+        run: |
+          {
+            echo "run=$GITHUB_RUN_NUMBER sha=$GITHUB_SHA"
+            echo "bundle_id=${BUNDLE_ID:-?}"
+            echo "unsigned=${{ steps.unsigned.outcome }}"
+            echo "testflight=${{ steps.signed.outcome }}"
+            echo "secrets: asc_key_id=$([ -n "$ASC_KEY_ID" ] && echo yes || echo no) issuer=$([ -n "$ASC_ISSUER_ID" ] && echo yes || echo no) p8=$([ -n "$ASC_KEY_P8" ] && echo yes || echo no) team=$([ -n "$APPLE_TEAM_ID" ] && echo yes || echo no)"
+          } > out/summary.txt
+          # Имена сертификатов могут содержать имя владельца — убираем их из логов.
+          for f in out/*.txt; do sed -i '' -E 's/(Apple (Development|Distribution)|iPhone (Developer|Distribution)): [^"(]*/\1: ***/g' "$f"; done
+          cat out/summary.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linza-${{ github.run_number }}
+          path: out/
+          if-no-files-found: warn
+
+      - name: Логи в ветку ci-output
+        if: always()
+        run: |
+          cd out
+          git init -q
+          git config user.name "linza-ci"
+          git config user.email "linza-ci@users.noreply.github.com"
+          git checkout -q -b ci-output
+          git add -A
+          git commit -q -m "CI run $GITHUB_RUN_NUMBER (${GITHUB_SHA::7})"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" ci-output
+
+      - name: Результат
+        if: always()
+        run: |
+          if [ "${{ steps.unsigned.outcome }}" != "success" ]; then echo "Сборка не удалась"; exit 1; fi
+          if [ "${{ steps.signed.outcome }}" = "failure" ]; then echo "Подпись или загрузка в TestFlight не удалась"; exit 1; fi

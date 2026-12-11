@@ -1,0 +1,48 @@
+name: Linza
+options:
+  bundleIdPrefix: app.linza
+  deploymentTarget:
+    iOS: "17.2"
+  createIntermediateGroups: true
+  developmentLanguage: ru
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+
+packages:
+  MWDAT:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    exactVersion: 1.1.1
+
+targets:
+  Linza:
+    type: application
+    platform: iOS
+    sources:
+      - path: Linza
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.linza.glasses
+        DEVELOPMENT_TEAM: ""
+        INFOPLIST_FILE: Linza/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Linza/Linza.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ENABLE_PREVIEWS: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        # Режим разработчика Meta AI: идентификаторы приложения не нужны.
+        META_APP_ID: "0"
+        CLIENT_TOKEN: ""
+    dependencies:
+      - package: MWDAT
+        product: MWDATCore
+      - package: MWDAT
+        product: MWDATCamera
+    scheme: {}
