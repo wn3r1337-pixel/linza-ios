@@ -179,7 +179,9 @@ final class Glasses: ObservableObject {
     guard let camera = try s.addCamera(config: config) else { throw AppError("Не удалось включить камеру очков") }
     defer {
       camera.stop()
-      scheduleIdleStop()
+      // Сразу закрываем сессию: пока она открыта, iPhone сидит в Wi-Fi очков без интернета,
+      // и распознавание речи и запрос к модели не проходят.
+      stopSession()
     }
     let raw = try await shoot(camera.stream)
     return ImagePrep.prepare(raw) ?? raw
