@@ -81,6 +81,8 @@
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Чтобы отвечать с учётом того, где ты находишься (погода, места рядом). Включается в настройках Линзы.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Чтобы новое фото, снятое кнопкой очков, само прикреплялось к вопросу.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Чтобы сфотографировать предмет и спросить о нём.</string>
 	<key>MWDAT</key>

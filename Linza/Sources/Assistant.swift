@@ -77,6 +77,7 @@ final class Assistant: ObservableObject {
   private let mic = MicPipeline()
   private let speaker = Speaker()
   private let earcons = Earcons()
+  private let gallery = GalleryWatcher()
   private let loop = SilentLoop()
   private let remote = RemoteControl()
   private let wake = WakeListener()
@@ -91,6 +92,7 @@ final class Assistant: ObservableObject {
   private var saveTask: Task<Void, Never>?
   private var observers: [NSObjectProtocol] = []
   private var settingsSub: AnyCancellable?
+  private var gallerySub: AnyCancellable?
 
   var armed: Bool { phase != .off }
   var snap: Snap { store.snapshot() }
@@ -127,6 +129,14 @@ final class Assistant: ObservableObject {
       DispatchQueue.main.async { MainActor.assumeIsolated { self?.micFailed(e) } }
     }
     observeAudioSession()
+    gallery.onNewPhoto = { [weak self] d in self?.galleryPhoto(d) }
+    gallerySub = store.$s
+      .map(\.galleryPhoto)
+      .removeDuplicates()
+      .dropFirst()
+      .sink { [weak self] _ in
+        DispatchQueue.main.async { MainActor.assumeIsolated { self?.syncGallery() } }
+      }
     settingsSub = store.$s
       .removeDuplicates { a, b in
         a.alwaysOnMic == b.alwaysOnMic && a.wakeWord == b.wakeWord && a.wakePhrase == b.wakePhrase && a.sttLang == b.sttLang
@@ -155,6 +165,7 @@ final class Assistant: ObservableObject {
         try? await SpeechAuth.ensure()
       }
       self.reassertAudio()
+      self.syncGallery()
       await self.earcons.play(.ready)
       if !self.snap.hasKey() && !self.inBackground { self.showSettings = true }
     }
@@ -167,6 +178,7 @@ final class Assistant: ObservableObject {
     loop.stop()
     remote.disable()
     glasses.stopSession()
+    gallery.stop()
     AudioSessionCtl.deactivate()
     phase = .off
     level = 0
@@ -500,6 +512,28 @@ final class Assistant: ObservableObject {
       guard t == self.turn else { return }
       self.listen(followup: false)
     }
+  }
+
+  /// Включает или выключает слежение за галереей по настройке.
+  func syncGallery() {
+    if armed && store.s.galleryPhoto {
+      Task {
+        let ok = await gallery.start()
+        if !ok && !inBackground {
+          showToast("Нет доступа к фото. Разреши «Все фото»: Настройки iPhone → Линза → Фото.", error: true)
+        }
+      }
+    } else {
+      gallery.stop()
+    }
+  }
+
+  /// Новое фото в галерее: например, снятое кнопкой очков и импортированное Meta AI.
+  private func galleryPhoto(_ data: Data) {
+    guard armed, store.s.galleryPhoto else { return }
+    Task { await earcons.play(.photo) }
+    showToast("Новое фото из галереи прикреплено", error: false)
+    attachImage(data)
   }
 
   func attachImage(_ data: Data) {

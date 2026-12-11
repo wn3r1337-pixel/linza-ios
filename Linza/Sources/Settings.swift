@@ -170,6 +170,8 @@ struct AppSettings: Codable, Equatable {
   var autoPhoto: Bool = true
   /// Двойное касание очков — фото и вопрос о нём.
   var doubleTapPhoto: Bool = true
+  /// Новое фото в галерее (снятое кнопкой очков через Meta AI) само прикрепляется к вопросу.
+  var galleryPhoto: Bool = true
 
   static let storageKey = "linza.settings.v1"
 
