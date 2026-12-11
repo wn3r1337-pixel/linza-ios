@@ -35,7 +35,10 @@ final class Glasses: ObservableObject {
   #if canImport(MWDATCore)
   private var session: DeviceSession?
   private var idleStop: Task<Void, Never>?
+  // Селектор живёт всё время: он узнаёт об очках из devicesStream не сразу.
+  private var selector: AutoDeviceSelector?
   #endif
+  @Published var deviceReady = false
 
   init() {
     #if canImport(MWDATCore)
@@ -51,6 +54,12 @@ final class Glasses: ObservableObject {
     }
     Task { [weak self] in
       for await d in w.devicesStream() { self?.deviceCount = d.count }
+    }
+    let sel = AutoDeviceSelector(wearables: w)
+    selector = sel
+    deviceReady = sel.activeDevice != nil
+    Task { [weak self] in
+      for await id in sel.activeDeviceStream() { self?.deviceReady = id != nil }
     }
     #else
     statusText = "Камера очков недоступна в этой сборке"
@@ -161,7 +170,28 @@ final class Glasses: ObservableObject {
       session = nil
     }
     let w = Wearables.shared
-    let s = try w.createSession(deviceSelector: AutoDeviceSelector(wearables: w))
+    let sel = selector ?? AutoDeviceSelector(wearables: w)
+    selector = sel
+    if sel.activeDevice == nil {
+      // Ждём до 8 с, пока очки станут доступны (надеты, дужки открыты).
+      let found = await withTaskGroup(of: Bool.self) { g -> Bool in
+        g.addTask {
+          for await id in sel.activeDeviceStream() where id != nil { return true }
+          return false
+        }
+        g.addTask {
+          try? await Task.sleep(nanoseconds: 8_000_000_000)
+          return false
+        }
+        let r = await g.next() ?? false
+        g.cancelAll()
+        return r
+      }
+      guard found else {
+        throw AppError("Очки не готовы: наденьте их, откройте дужки и проверьте, что они подключены к телефону. В Meta AI → App info → Developer mode должна быть завершена установка (Install).")
+      }
+    }
+    let s = try w.createSession(deviceSelector: sel)
     let states = s.stateStream()
     try s.start()
     session = s

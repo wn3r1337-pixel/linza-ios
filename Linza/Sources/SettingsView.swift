@@ -248,6 +248,7 @@ struct SettingsView: View {
       LabeledContent("Статус", value: glasses.statusText)
       if glasses.available {
         LabeledContent("Очков найдено", value: "\(glasses.deviceCount)")
+        LabeledContent("Готовы к съёмке", value: glasses.deviceReady ? "да" : "нет — наденьте очки")
         if glasses.registered {
           Button("Разрешить доступ к камере") { Task { _ = await glasses.requestCameraPermission() } }
           Button {
