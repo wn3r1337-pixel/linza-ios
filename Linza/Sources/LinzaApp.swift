@@ -28,8 +28,10 @@ struct LinzaApp: App {
 }
 
 enum Theme {
-  static let bg = Color(red: 0.055, green: 0.063, blue: 0.078)
-  static let card = Color(red: 0.094, green: 0.106, blue: 0.125)
+  static let bg = Color(red: 0.043, green: 0.047, blue: 0.059)
+  static let bgTop = Color(red: 0.075, green: 0.094, blue: 0.106)
+  static let card = Color(red: 0.090, green: 0.098, blue: 0.118)
+  static let cardHi = Color(red: 0.110, green: 0.122, blue: 0.145)
   static let accent = Color(red: 0.31, green: 0.94, blue: 0.75)
   static let listen = Color(red: 0.31, green: 0.94, blue: 0.75)
   static let think = Color(red: 1.0, green: 0.78, blue: 0.35)

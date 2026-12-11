@@ -29,6 +29,8 @@ struct LogItem: Identifiable, Codable, Equatable {
   var a = ""
   var meta = ""
   var hadImage = false
+  /// Маленькая копия фото для карточки в журнале.
+  var thumb: Data?
   var err: String?
   var ms: Double?
   var divider: String?
@@ -567,7 +569,7 @@ final class Assistant: ObservableObject {
     pendingImage = nil
     let sn = snap
     let t0 = Date()
-    let id = addLog(LogItem(q: text, meta: "\(sn.provider.label) · \(sn.model(sn.provider))", hadImage: img != nil))
+    let id = addLog(LogItem(q: text, meta: "\(sn.provider.label) · \(sn.model(sn.provider))", hadImage: img != nil, thumb: img.flatMap { ImagePrep.prepare($0, maxSide: 360) }))
     let my = Msg(role: "user", text: text, image: img)
     history.append(my)
     var answered = false

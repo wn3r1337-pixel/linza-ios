@@ -10,42 +10,46 @@ struct ContentView: View {
   @FocusState private var typing: Bool
 
   var body: some View {
-    ZStack(alignment: .top) {
-      Theme.bg.ignoresSafeArea()
+    ZStack(alignment: .bottom) {
+      LinearGradient(colors: [Theme.bgTop, Theme.bg], startPoint: .top, endPoint: .center).ignoresSafeArea()
       VStack(spacing: 0) {
         header
         ScrollViewReader { proxy in
           ScrollView {
-            VStack(spacing: 18) {
+            VStack(spacing: 16) {
               if !store.snapshot().hasKey() { setupCard }
-              lens
+              lens.id("top")
               status
               controls
               if let img = a.pendingImage, let ui = UIImage(data: img) { pending(ui) }
               journal
-              Color.clear.frame(height: 1).id("bottom")
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+            .padding(.bottom, 16)
           }
           .scrollDismissesKeyboard(.interactively)
           .onChange(of: a.log.count) { _, _ in
-            withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            withAnimation { proxy.scrollTo("latest", anchor: .center) }
           }
         }
         inputBar
       }
       if let t = a.toast {
-        Text(t.text)
-          .font(.callout)
-          .padding(.horizontal, 14).padding(.vertical, 10)
-          .background(t.error ? Theme.error.opacity(0.92) : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-          .foregroundStyle(t.error ? Color.black : Color.white)
-          .padding(.horizontal, 20)
-          .padding(.top, 54)
-          .transition(.move(edge: .top).combined(with: .opacity))
-          .onTapGesture { a.toast = nil }
-          .id(t.id)
+        HStack(alignment: .top, spacing: 10) {
+          Image(systemName: t.error ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+            .foregroundStyle(t.error ? Theme.error : Theme.accent)
+          Text(t.text).font(.footnote).lineLimit(4)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 74)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .onTapGesture { a.toast = nil }
+        .id(t.id)
       }
     }
     .animation(.easeOut(duration: 0.2), value: a.toast)
@@ -68,7 +72,7 @@ struct ContentView: View {
 
   private var header: some View {
     HStack(spacing: 10) {
-      Text("Линза").font(.title2.weight(.semibold))
+      Text("Линза").font(.title2.weight(.bold))
       Menu {
         ForEach(Provider.allCases) { p in
           Button {
@@ -83,13 +87,16 @@ struct ContentView: View {
           Text("\(sn.provider.label) · \(sn.model(sn.provider))").lineLimit(1)
           Image(systemName: "chevron.down").font(.caption2)
         }
-        .font(.footnote)
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Color.white.opacity(0.08), in: Capsule())
+        .font(.footnote.weight(.medium))
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.06)))
       }
       Spacer()
       Button { a.showSettings = true } label: {
-        Image(systemName: "gearshape").font(.title3)
+        Image(systemName: "gearshape.fill").font(.body)
+          .frame(width: 38, height: 38)
+          .background(Theme.card, in: Circle())
       }
       .accessibilityLabel("Настройки")
     }
@@ -123,7 +130,7 @@ struct ContentView: View {
         Circle()
           .fill(RadialGradient(colors: [Color(white: 0.16), Color(white: 0.07)], center: .center, startRadius: 4, endRadius: 120))
         Circle()
-          .stroke(c, lineWidth: 10 + lv * 14)
+          .stroke(c, lineWidth: 8 + lv * 12)
           .shadow(color: c.opacity(a.phase == .off ? 0 : 0.6), radius: 18 + lv * 20)
         if a.phase == .thinking || a.phase == .transcribing || a.phase == .photo {
           ProgressView().tint(c).scaleEffect(1.4)
@@ -133,7 +140,7 @@ struct ContentView: View {
             .foregroundStyle(c)
         }
       }
-      .frame(width: 210, height: 210)
+      .frame(width: 176, height: 176)
       .scaleEffect(1 + lv * 0.06)
       .animation(.easeOut(duration: 0.12), value: lv)
     }
@@ -177,29 +184,33 @@ struct ContentView: View {
   private var controls: some View {
     HStack(spacing: 10) {
       if glasses.registered {
-        pill("Фото очков", "camera.viewfinder") { a.photoQuestion() }
+        tile("Очки", "camera.viewfinder") { a.photoQuestion() }
       }
       PhotosPicker(selection: $pickerItem, matching: .images) {
-        pillLabel("Фото", "photo")
+        tileLabel("Галерея", "photo.on.rectangle")
       }
-      pill("Заново", "arrow.counterclockwise") { a.newDialog() }
+      .buttonStyle(.plain)
+      tile("Заново", "arrow.counterclockwise") { a.newDialog() }
       if a.armed {
-        pill("Стоп", "power") { a.disarm() }
+        tile("Стоп", "stop.fill", tint: Theme.error) { a.disarm() }
       }
     }
   }
 
-  private func pill(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-    Button(action: action) { pillLabel(title, icon) }
+  private func tile(_ title: String, _ icon: String, tint: Color = .white, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) { tileLabel(title, icon, tint: tint) }
+      .buttonStyle(.plain)
   }
 
-  private func pillLabel(_ title: String, _ icon: String) -> some View {
-    Label(title, systemImage: icon)
-      .font(.footnote.weight(.medium))
-      .lineLimit(1)
-      .padding(.horizontal, 12).padding(.vertical, 9)
-      .background(Color.white.opacity(0.08), in: Capsule())
-      .foregroundStyle(.white)
+  private func tileLabel(_ title: String, _ icon: String, tint: Color = .white) -> some View {
+    VStack(spacing: 6) {
+      Image(systemName: icon).font(.system(size: 20, weight: .medium)).foregroundStyle(tint)
+      Text(title).font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(.white.opacity(0.85))
+    }
+    .frame(maxWidth: .infinity, minHeight: 64)
+    .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.05)))
+    .contentShape(RoundedRectangle(cornerRadius: 18))
   }
 
   private func pending(_ ui: UIImage) -> some View {
@@ -211,23 +222,33 @@ struct ContentView: View {
         .foregroundStyle(.secondary)
     }
     .padding(10)
-    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+    .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.accent.opacity(0.35)))
   }
 
   // MARK: Журнал
 
   private var journal: some View {
-    LazyVStack(alignment: .leading, spacing: 10) {
-      ForEach(a.log.suffix(60)) { it in
+    let items = Array(a.log.suffix(60))
+    let latest = items.last(where: { $0.divider == nil })
+    let older = items.reversed().filter { $0.id != latest?.id }
+    return LazyVStack(alignment: .leading, spacing: 10) {
+      if let latest {
+        LogCard(item: latest, big: true).id("latest")
+      }
+      if older.contains(where: { $0.divider == nil }) {
+        Text("Раньше").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 8)
+      }
+      ForEach(older) { it in
         if let d = it.divider {
           HStack {
-            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
-            Text(d).font(.caption).foregroundStyle(.tertiary)
-            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Text(d).font(.caption2).foregroundStyle(.tertiary)
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
           }
-          .padding(.vertical, 4)
+          .padding(.vertical, 2)
         } else {
-          LogCard(item: it)
+          LogCard(item: it, big: false)
         }
       }
     }
@@ -239,11 +260,13 @@ struct ContentView: View {
         .lineLimit(1...4)
         .focused($typing)
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.06)))
         .submitLabel(.send)
         .onSubmit(send)
       Button(action: send) {
-        Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+        Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+          .foregroundStyle(typed.trimmed.isEmpty ? Color.white.opacity(0.25) : Theme.accent)
       }
       .disabled(typed.trimmed.isEmpty)
     }
@@ -262,22 +285,44 @@ struct ContentView: View {
 
 struct LogCard: View {
   let item: LogItem
+  let big: Bool
+  @State private var expanded = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: big ? 10 : 6) {
+      if let t = item.thumb, let ui = UIImage(data: t) {
+        Image(uiImage: ui).resizable().scaledToFill()
+          .frame(maxWidth: .infinity)
+          .frame(height: big ? 170 : 90)
+          .clipShape(RoundedRectangle(cornerRadius: 14))
+      }
       HStack(alignment: .top, spacing: 6) {
-        if item.hadImage { Image(systemName: "photo").foregroundStyle(.secondary) }
-        Text(item.q).font(.subheadline.weight(.semibold)).textSelection(.enabled)
+        if item.hadImage && item.thumb == nil { Image(systemName: "photo").foregroundStyle(.secondary) }
+        Text(item.q)
+          .font(big ? .subheadline.weight(.semibold) : .footnote.weight(.semibold))
+          .foregroundStyle(.white.opacity(0.7))
+          .lineLimit(big || expanded ? nil : 2)
+          .textSelection(.enabled)
       }
       if let e = item.err {
-        Text(e).font(.subheadline).foregroundStyle(Theme.error).textSelection(.enabled)
+        HStack(alignment: .top, spacing: 6) {
+          Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.error)
+          Text(expanded ? e : Self.short(e))
+            .font(.footnote)
+            .foregroundStyle(Theme.error)
+            .textSelection(.enabled)
+        }
       } else if item.a.isEmpty {
         Text("…").foregroundStyle(.secondary)
       } else {
-        Text(shown(item.a)).font(.subheadline).foregroundStyle(.white.opacity(0.88)).textSelection(.enabled)
+        Text(shown(item.a))
+          .font(big ? .body : .subheadline)
+          .foregroundStyle(.white.opacity(big ? 0.95 : 0.8))
+          .lineLimit(big || expanded ? nil : 3)
+          .textSelection(.enabled)
       }
       HStack {
-        Text(item.meta)
+        Text(item.meta).lineLimit(1)
         if let ms = item.ms { Text("· \(String(format: "%.1f", ms / 1000)) с") }
         Spacer()
         Text(item.t, style: .time)
@@ -285,9 +330,18 @@ struct LogCard: View {
       .font(.caption2)
       .foregroundStyle(.tertiary)
     }
-    .padding(12)
+    .padding(big ? 16 : 12)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+    .background(big ? Theme.cardHi : Theme.card, in: RoundedRectangle(cornerRadius: big ? 22 : 16))
+    .overlay(RoundedRectangle(cornerRadius: big ? 22 : 16).stroke(Color.white.opacity(big ? 0.08 : 0.04)))
+    .contentShape(Rectangle())
+    .onTapGesture { if !big || item.err != nil { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } }
+  }
+
+  /// Первая фраза ошибки — подробности по нажатию.
+  static func short(_ e: String) -> String {
+    if let r = e.range(of: #"^[^.!?]*[.!?]"#, options: .regularExpression) { return String(e[r]) + " Подробнее…" }
+    return String(e.prefix(90))
   }
 
   private func shown(_ s: String) -> String {
