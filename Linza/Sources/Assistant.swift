@@ -637,7 +637,7 @@ final class Assistant: ObservableObject {
 
   static func wantsPhoto(_ text: String) -> Bool {
     let s = text.lowercased().replacingOccurrences(of: "ё", with: "е")
-    let p = "что (я )?(сейчас )?вижу|что (там|здесь|тут|передо мной|впереди|у меня в руках?)|что это( такое)?[?.!]?$|что это за|посмотри|глянь|взгляни|видишь|прочитай|прочти|что написано|сфотографируй|сфоткай|опиши,? что|what am i (looking|seeing)|what is this|what's this|look at|read (this|that)|describe what"
+    let p = "реши|решить|решение|задач|пример[ауы]? |уравнени|фото|фотк|снимок|на картинке|по картинке|сфотограф|что (я )?(сейчас )?вижу|что (там|здесь|тут|передо мной|впереди|у меня в руках?)|что это( такое)?[?.!]?$|что это за|посмотри|глянь|взгляни|видишь|прочитай|прочти|что написано|сфотографируй|сфоткай|опиши,? что|what am i (looking|seeing)|what is this|what's this|look at|read (this|that)|describe what"
     return s.matches(p)
   }
 

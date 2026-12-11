@@ -89,9 +89,15 @@ enum STT {
 
   static func transcribe(_ wav: Data, snap: Snap) async throws -> String {
     switch snap.sttMode {
-    case .openai: return try await openAI(wav, snap)
-    case .gemini: return try await gemini(wav, snap)
     case .apple, .auto: return try await apple(wav, snap)
+    case .openai, .gemini:
+      do {
+        return snap.sttMode == .openai ? try await openAI(wav, snap) : try await gemini(wav, snap)
+      } catch {
+        // В автоматическом режиме при ошибке облака (нет денег, лимит, сеть) пробуем распознавание iPhone.
+        if isCancel(error) || snap.s.stt != .auto { throw error }
+        return try await apple(wav, snap)
+      }
     }
   }
 
@@ -137,7 +143,6 @@ enum STT {
     guard let rec = SFSpeechRecognizer(locale: Locale(identifier: snap.localeId)) else {
       throw AppError("Распознавание речи iPhone не поддерживает этот язык")
     }
-    guard rec.isAvailable else { throw AppError("Распознавание речи iPhone сейчас недоступно (нужен интернет или загруженный язык)") }
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("utt-\(UUID().uuidString).wav")
     try wav.write(to: url)
     defer { try? FileManager.default.removeItem(at: url) }
