@@ -434,6 +434,7 @@ final class Assistant: ObservableObject {
     case .noSpeech:
       setIdle()
       Task { await earcons.play(.cancel) }
+      if !inBackground { showToast("Не услышала вопрос. Коснись и говори громче или ближе к очкам.", error: false) }
       return
     case .speech(let wav, _):
       releaseMicIfTapMode()

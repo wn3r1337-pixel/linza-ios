@@ -281,6 +281,7 @@ final class Utterance {
   private var sr: Double = 48000
   private var floor: Float?
   private var voicedMs: Double = 0
+  private var maxRms: Float = 0
   private var started = false
   private var startT: Double = 0
   private var lastVoiceT: Double = 0
@@ -331,14 +332,18 @@ final class Utterance {
     t += dur
     if t < ignoreUntil { return }   // хвост сигнала «слушаю»
 
+    maxRms = max(maxRms, rms)
     if let fl = floor {
       floor = rms < fl ? fl * 0.6 + rms * 0.4 : fl * 0.985 + rms * 0.015
     } else {
-      floor = min(rms, 0.01)
+      // Человек часто начинает говорить сразу после сигнала: не принимаем голос за фоновый шум.
+      floor = min(rms, 0.003)
     }
-    let ks: [Float] = [0, 3.6, 2.6, 1.9], mins: [Float] = [0, 0.022, 0.013, 0.008]
+    // Голос с микрофона очков по Bluetooth заметно тише, чем с iPhone, поэтому пороги низкие.
+    let ks: [Float] = [0, 3.0, 2.2, 1.7], mins: [Float] = [0, 0.012, 0.006, 0.003]
     let idx = max(1, min(3, cfg.sens))
     let thr = max((floor ?? 0) * ks[idx], mins[idx])
+    minThr = mins[idx]
     onLevel?(min(1, rms / (thr * 2.5)))
 
     if !started {
@@ -352,14 +357,30 @@ final class Utterance {
       } else {
         voicedMs = max(0, voicedMs - dur * 0.5)
       }
-      if !started && t > cfg.noSpeechMs { finish(had: false) }
+      if !started && t > cfg.noSpeechMs {
+        // Детектор не уверен, но звук был: отдаём всю запись распознаванию, пусть решит оно.
+        if maxRms >= minThr { forceAll() }
+        finish(had: started)
+      }
     } else {
       if rms > thr * 0.75 { lastVoiceT = t }
       if t - lastVoiceT >= cfg.silenceMs || t - startT >= cfg.maxMs { finish(had: true) }
     }
   }
 
-  func stop() { finish(had: started) }
+  /// Касание «отправить сразу»: отправляем записанное, даже если детектор голоса его не заметил.
+  func stop() {
+    if !started && maxRms > 0.0015 { forceAll() }
+    finish(had: started)
+  }
+
+  private var minThr: Float = 0.006
+
+  private func forceAll() {
+    started = true
+    startT = 0
+    lastVoiceT = t
+  }
   func cancel() { finish(had: false, cancelled: true) }
 
   func finish(had: Bool, nodata: Bool = false, cancelled: Bool = false) {
