@@ -28,6 +28,7 @@ struct SettingsView: View {
         sttSection
         ttsSection
         behaviorSection
+        modesSection
         glassesSection
         promptSection
         transferSection
@@ -242,6 +243,31 @@ struct SettingsView: View {
     }
   }
 
+  // MARK: Режимы
+
+  private var modesSection: some View {
+    Section {
+      Picker("Решения", selection: $store.s.detailed) {
+        Text("Коротко").tag(false)
+        Text("Подробно").tag(true)
+      }
+      Toggle("Переводчик", isOn: $store.s.translate)
+      Picker("Язык перевода", selection: $store.s.translateTo) {
+        ForEach(translateLangs) { l in Text(l.name.capitalized).tag(l.code) }
+      }
+      Toggle("Заметки и напоминания", isOn: $store.s.notes)
+      NavigationLink {
+        NotesView()
+      } label: {
+        LabeledContent("Мои заметки", value: "\(NotesStore.shared.notes.count) · напоминаний \(NotesStore.shared.upcoming.count)")
+      }
+    } header: {
+      Text("Режимы")
+    } footer: {
+      Text("Подробно: вслух звучит короткий ответ, а пошаговое решение с формулами появляется на экране. Переводчик: русская речь переводится на выбранный язык, любая другая — на русский. Заметки: скажи «запомни, что…» или «напомни через 20 минут…» — напоминание придёт уведомлением и прозвучит в очках. Конспект лекции или встречи — кнопка «Конспект» на главном экране.")
+    }
+  }
+
   // MARK: Камера очков
 
   private var glassesSection: some View {
@@ -403,5 +429,57 @@ struct LabeledField: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
     }
+  }
+}
+
+/// Список заметок и напоминаний.
+struct NotesView: View {
+  @ObservedObject private var notes = NotesStore.shared
+  @State private var newNote = ""
+
+  var body: some View {
+    Form {
+      Section("Напоминания") {
+        if notes.upcoming.isEmpty {
+          Text("Нет. Скажи: «напомни завтра в 9 позвонить маме»").foregroundStyle(.secondary)
+        }
+        ForEach(notes.upcoming) { r in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(r.text)
+            Text(r.at.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .onDelete { idx in
+          let ids = idx.map { notes.upcoming[$0].id }
+          for id in ids { notes.removeReminder(id) }
+        }
+      }
+      Section("Заметки") {
+        if notes.notes.isEmpty {
+          Text("Нет. Скажи: «запомни, что я припарковался на втором уровне»").foregroundStyle(.secondary)
+        }
+        ForEach(notes.notes.reversed()) { n in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(n.text).textSelection(.enabled)
+            Text(n.t.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .onDelete { idx in
+          let list = Array(notes.notes.reversed())
+          let ids = idx.map { list[$0].id }
+          for id in ids { notes.removeNote(id) }
+        }
+        HStack {
+          TextField("Новая заметка", text: $newNote)
+          Button("Добавить") {
+            notes.addNote(newNote)
+            newNote = ""
+          }
+          .disabled(newNote.trimmed.isEmpty)
+        }
+      }
+    }
+    .navigationTitle("Заметки")
+    .navigationBarTitleDisplayMode(.inline)
   }
 }

@@ -133,6 +133,28 @@ let defaultSystemPrompt = [
   "Отвечай на том же языке, на котором задан вопрос.",
 ].joined(separator: "\n")
 
+/// Языки переводчика: код, название в именительном и в винительном падеже («на английский»).
+struct Lang: Identifiable {
+  let code: String
+  let name: String
+  var id: String { code }
+}
+
+let translateLangs: [Lang] = [
+  Lang(code: "en", name: "английский"), Lang(code: "de", name: "немецкий"), Lang(code: "fr", name: "французский"),
+  Lang(code: "es", name: "испанский"), Lang(code: "it", name: "итальянский"), Lang(code: "pt", name: "португальский"),
+  Lang(code: "tr", name: "турецкий"), Lang(code: "zh", name: "китайский"), Lang(code: "ja", name: "японский"),
+  Lang(code: "ko", name: "корейский"), Lang(code: "ar", name: "арабский"), Lang(code: "hi", name: "хинди"),
+  Lang(code: "uk", name: "украинский"), Lang(code: "pl", name: "польский"), Lang(code: "cs", name: "чешский"),
+  Lang(code: "kk", name: "казахский"), Lang(code: "uz", name: "узбекский"), Lang(code: "ka", name: "грузинский"),
+  Lang(code: "hy", name: "армянский"), Lang(code: "az", name: "азербайджанский"), Lang(code: "th", name: "тайский"),
+  Lang(code: "vi", name: "вьетнамский"), Lang(code: "id", name: "индонезийский"), Lang(code: "nl", name: "нидерландский"),
+  Lang(code: "sv", name: "шведский"), Lang(code: "fi", name: "финский"), Lang(code: "el", name: "греческий"),
+  Lang(code: "he", name: "иврит"), Lang(code: "sr", name: "сербский"),
+]
+
+func langName(_ code: String) -> String { translateLangs.first { $0.code == code }?.name ?? code }
+
 // MARK: - Настройки
 
 struct AppSettings: Codable, Equatable {
@@ -172,6 +194,14 @@ struct AppSettings: Codable, Equatable {
   var doubleTapPhoto: Bool = true
   /// Новое фото в галерее (снятое кнопкой очков через Meta AI) само прикрепляется к вопросу.
   var galleryPhoto: Bool = true
+
+  /// Решения и объяснения: false — коротко, true — коротко вслух и подробно на экране.
+  var detailed: Bool = false
+  /// Режим переводчика: русский ↔ translateTo.
+  var translate: Bool = false
+  var translateTo: String = "en"
+  /// Заметки и напоминания голосом.
+  var notes: Bool = true
 
   static let storageKey = "linza.settings.v1"
 

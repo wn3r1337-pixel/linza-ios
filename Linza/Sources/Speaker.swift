@@ -11,6 +11,8 @@ final class Speaker {
 
   var onStart: (() -> Void)?
   var onWarn: ((Error) -> Void)?
+  /// Языки, между которыми выбирать голос iPhone (переводчик); пусто — любой.
+  var langs: [String] = []
 
   private let clip = ClipPlayer()
   private let voice = SystemVoice()
@@ -132,7 +134,7 @@ final class Speaker {
         }
       }
       if g != gen { break }
-      await voice.say(it.text, rate: snap?.s.ttsRate ?? 1, voiceId: snap?.s.ttsVoiceSystem ?? "")
+      await voice.say(it.text, rate: snap?.s.ttsRate ?? 1, voiceId: snap?.s.ttsVoiceSystem ?? "", langs: langs)
     }
     if g == gen { markDone() }
   }

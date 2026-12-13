@@ -1,4 +1,5 @@
 import AVFoundation
+import NaturalLanguage
 import Foundation
 import Speech
 
@@ -207,16 +208,31 @@ final class SystemVoice: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   static func pick(lang: String, preferred: String) -> AVSpeechSynthesisVoice? {
-    let pre = String(lang.prefix(2)).lowercased()
+    let pre = String(lang.split(separator: "-").first ?? "ru").lowercased()
     if !preferred.isEmpty, let v = AVSpeechSynthesisVoice(identifier: preferred), v.language.lowercased().hasPrefix(pre) { return v }
     let c = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix(pre) }
     return c.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: lang)
   }
 
-  func say(_ text: String, rate: Double, voiceId: String) async {
+  /// Язык фразы: из заданных вариантов (переводчик) или любой.
+  static func language(of text: String, among: [String]) -> String {
+    let r = NLLanguageRecognizer()
+    if !among.isEmpty {
+      r.languageConstraints = among.map { NLLanguage(rawValue: $0) }
+    } else if text.matches("[а-яё]") {
+      return "ru-RU"
+    } else {
+      r.languageHints = [.english: 0.6, .russian: 0.2]
+    }
+    r.processString(text)
+    if let l = r.dominantLanguage?.rawValue { return l }
+    return text.matches("[а-яё]") ? "ru-RU" : "en-US"
+  }
+
+  func say(_ text: String, rate: Double, voiceId: String, langs: [String] = []) async {
     stop()
     let u = AVSpeechUtterance(string: text)
-    let lang = text.matches("[а-яё]") ? "ru-RU" : text.matches("[a-z]") ? "en-US" : "ru-RU"
+    let lang = Self.language(of: text, among: langs)
     u.voice = Self.pick(lang: lang, preferred: voiceId)
     let r = AVSpeechUtteranceDefaultSpeechRate * Float(max(0.5, min(2, rate)))
     u.rate = max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, r))
@@ -422,6 +438,7 @@ final class MicPipeline {
   private var ringRate: Double = 16000
   private var ringSamples = 0
   private var utt: Utterance?
+  private var recorder: ChunkRecorder?
 
   init() {
     configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
@@ -517,6 +534,25 @@ final class MicPipeline {
       ringSamples -= first.count
     }
     utt?.feed(f, sr: sr)
+    recorder?.feed(f, sr: sr)
+  }
+
+  /// Долгая запись кусками (конспект). Куски приходят на главный поток.
+  func startRecording(chunkSec: Double, onChunk: @escaping ([Float], Double, Bool) -> Void) {
+    q.async {
+      let r = ChunkRecorder(seconds: chunkSec)
+      r.onChunk = { f, sr, voiced in DispatchQueue.main.async { onChunk(f, sr, voiced) } }
+      self.recorder = r
+    }
+  }
+
+  /// Заканчивает запись; последний кусок приходит до вызова done.
+  func stopRecording(flush: Bool, done: @escaping () -> Void) {
+    q.async {
+      if flush { self.recorder?.flush() }
+      self.recorder = nil
+      DispatchQueue.main.async { done() }
+    }
   }
 
   /// Начинает новую фразу. Колбэки приходят на главный поток; done вызывается ровно один раз.

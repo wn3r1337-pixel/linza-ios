@@ -45,6 +45,7 @@ enum Theme {
     case .listening: return listen
     case .transcribing, .thinking, .photo: return think
     case .speaking: return speak
+    case .recording: return error
     }
   }
 }

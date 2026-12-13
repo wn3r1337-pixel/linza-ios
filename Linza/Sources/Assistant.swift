@@ -5,7 +5,7 @@ import Speech
 import SwiftUI
 
 enum Phase: String {
-  case off, idle, listening, transcribing, thinking, speaking, photo
+  case off, idle, listening, transcribing, thinking, speaking, photo, recording
 
   var label: String {
     switch self {
@@ -16,6 +16,7 @@ enum Phase: String {
     case .thinking: return "Думаю…"
     case .speaking: return "Отвечаю…"
     case .photo: return "Фотографирую…"
+    case .recording: return "Записываю конспект…"
     }
   }
 }
@@ -34,6 +35,10 @@ struct LogItem: Identifiable, Codable, Equatable {
   var err: String?
   var ms: Double?
   var divider: String?
+  /// Что прозвучало вслух, если на экране ответ длиннее (подробное решение, конспект).
+  var say: String?
+  /// Полная расшифровка записи для конспекта.
+  var full: String?
 }
 
 struct Toast: Equatable {
@@ -72,6 +77,7 @@ final class Assistant: ObservableObject {
   @Published var showSettings = false
   @Published private(set) var lastRemote = ""
   @Published private(set) var micInfo = ""
+  @Published private(set) var lecture: LectureState?
 
   let store: SettingsStore
   let glasses = Glasses()
@@ -95,6 +101,9 @@ final class Assistant: ObservableObject {
   private var observers: [NSObjectProtocol] = []
   private var settingsSub: AnyCancellable?
   private var gallerySub: AnyCancellable?
+  private var lectureChain: Task<Void, Never>?
+  private var reminderTask: Task<Void, Never>?
+  let notes = NotesStore.shared
 
   var armed: Bool { phase != .off }
   var snap: Snap { store.snapshot() }
@@ -110,6 +119,7 @@ final class Assistant: ObservableObject {
     case .transcribing, .thinking: return "Касание — отменить"
     case .speaking: return "Касание — перебить и спросить снова"
     case .photo: return "Камера очков делает снимок"
+    case .recording: return "Записываю и расшифровываю. «Готово» или двойное касание очков — закончить и сделать конспект"
     }
   }
 
@@ -157,6 +167,7 @@ final class Assistant: ObservableObject {
     remote.enable()
     updateNowPlaying()
     if store.s.geo { Geo.shared.refresh() }
+    startReminderLoop()
     Task {
       let ok = await AVAudioApplication.requestRecordPermission()
       guard self.armed else { return }
@@ -174,6 +185,9 @@ final class Assistant: ObservableObject {
   }
 
   func disarm() {
+    if phase == .recording { abortLecture() }
+    reminderTask?.cancel()
+    reminderTask = nil
     cancelTurn()
     wake.stop()
     mic.stop()
@@ -289,7 +303,7 @@ final class Assistant: ObservableObject {
     guard armed, let type else { return }
     switch type {
     case .began:
-      if phase != .idle {
+      if phase != .idle && phase != .recording {
         cancelTurn()
         setIdle()
       }
@@ -329,6 +343,9 @@ final class Assistant: ObservableObject {
       Task { await earcons.play(.cancel) }
     case .speaking:
       listen(followup: false)
+    case .recording:
+      // Одиночное касание очков легко сделать случайно: запись заканчивают кнопкой или двойным касанием.
+      if source == .ui { finishLecture() }
     }
   }
 
@@ -338,6 +355,11 @@ final class Assistant: ObservableObject {
     lastRemote = "\(c.rawValue), \(f.string(from: Date()))"
     guard armed else { return }
     loop.start()
+    if phase == .recording {
+      if c == .next { finishLecture() }
+      updateNowPlaying()
+      return
+    }
     switch c {
     case .toggle: onTap(.glasses)
     case .next: if store.s.doubleTapPhoto && glasses.registered { photoQuestion() } else { onTap(.glasses) }
@@ -371,7 +393,7 @@ final class Assistant: ObservableObject {
   }
 
   func listen(followup: Bool, fromWake: Bool = false) {
-    guard armed else { return }
+    guard armed, phase != .recording else { return }
     cancelTurn()
     let t = turn
     let sn = snap
@@ -444,7 +466,7 @@ final class Assistant: ObservableObject {
       phase = .transcribing
       updateNowPlaying()
       do {
-        text = try await STT.transcribe(wav, snap: snap)
+        text = try await STT.transcribe(wav, snap: sttSnap)
       } catch {
         guard t == turn, !isCancel(error) else { return }
         setIdle()
@@ -469,7 +491,7 @@ final class Assistant: ObservableObject {
       return
     }
     heard = text
-    if pendingImage == nil, store.s.autoPhoto, glasses.registered, Self.wantsPhoto(text) {
+    if pendingImage == nil, store.s.autoPhoto, !store.s.translate, glasses.registered, Self.wantsPhoto(text) {
       if let err = await takeGlassesPhoto(t) {
         guard t == turn else { return }
         showToast("Фото с очков не получилось: \(err)", error: true)
@@ -502,6 +524,7 @@ final class Assistant: ObservableObject {
   /// Двойное касание очков или кнопка: снимок с очков и вопрос о нём.
   func photoQuestion() {
     if !armed { arm() }
+    guard phase != .recording else { return }
     cancelTurn()
     let t = turn
     wake.pause()
@@ -533,7 +556,7 @@ final class Assistant: ObservableObject {
 
   /// Новое фото в галерее: например, снятое кнопкой очков и импортированное Meta AI.
   private func galleryPhoto(_ data: Data) {
-    guard armed, store.s.galleryPhoto else { return }
+    guard armed, store.s.galleryPhoto, phase != .recording else { return }
     Task { await earcons.play(.photo) }
     showToast("Новое фото из галереи прикреплено", error: false)
     attachImage(data)
@@ -548,6 +571,10 @@ final class Assistant: ObservableObject {
     let q = text.trimmed
     guard !q.isEmpty else { return }
     if !armed { arm() }
+    guard phase != .recording else {
+      showToast("Сейчас идёт запись конспекта", error: false)
+      return
+    }
     let sn = snap
     guard sn.hasKey() else {
       complain("Добавь ключ \(sn.provider.label) в настройках")
@@ -563,50 +590,42 @@ final class Assistant: ObservableObject {
     work = Task { await self.ask(q, t) }
   }
 
+  /// Снимок настроек для распознавания: в переводчике язык речи определяется сам.
+  private var sttSnap: Snap {
+    let sn = snap
+    guard sn.s.translate else { return sn }
+    var s2 = sn.s
+    s2.sttLang = "auto"
+    return Snap(s: s2, keys: sn.keys)
+  }
+
+  /// Языки для выбора голоса iPhone: в переводчике — русский и язык перевода.
+  private func voiceLangs(_ sn: Snap) -> [String] {
+    guard sn.s.translate else { return [] }
+    let code = sn.s.translateTo == "zh" ? "zh-Hans" : sn.s.translateTo
+    return ["ru", code]
+  }
+
   private func ask(_ text: String, _ t: Int) async {
     lastActivity = Date()
     let img = pendingImage
     pendingImage = nil
     let sn = snap
-    let t0 = Date()
-    let id = addLog(LogItem(q: text, meta: "\(sn.provider.label) · \(sn.model(sn.provider))", hadImage: img != nil, thumb: img.flatMap { ImagePrep.prepare($0, maxSide: 360) }))
+    let meta = sn.s.translate ? "Переводчик · ru ↔ \(sn.s.translateTo)" : "\(sn.provider.label) · \(sn.model(sn.provider))"
+    let id = addLog(LogItem(q: text, meta: meta, hadImage: img != nil, thumb: img.flatMap { ImagePrep.prepare($0, maxSide: 360) }))
     let my = Msg(role: "user", text: text, image: img)
     history.append(my)
     var answered = false
     defer { if !answered { history.removeAll { $0.id == my.id } } }
 
-    phase = .thinking
-    updateNowPlaying()
-    speaker.begin(sn.ttsMode, snap: sn)
-    let req = ChatRequest(system: buildSystem(), msgs: historyForModel(), search: sn.s.search,
+    let req = ChatRequest(system: buildSystem(), msgs: historyForModel(), search: sn.s.search && !sn.s.translate,
                           geo: sn.s.geo ? Geo.shared.info : nil)
-    var answer = ""
-    do {
-      let stream = Chat.stream(sn, req, onNotice: { [weak self] m in
-        DispatchQueue.main.async { MainActor.assumeIsolated { self?.showToast(m, error: false) } }
-      })
-      for try await d in stream {
-        guard t == turn else { return }
-        answer += d
-        let a = answer
-        updateLog(id) { $0.a = a }
-        speaker.feed(d)
-      }
-      guard t == turn else { return }
-      if answer.trimmed.isEmpty { throw AppError("Пустой ответ модели") }
-      speaker.finish()
-      history.append(Msg(role: "assistant", text: answer))
-      answered = true
-      let ms = Date().timeIntervalSince(t0) * 1000
-      updateLog(id) { $0.ms = ms }
-    } catch {
-      guard t == turn, !isCancel(error) else { return }
-      let msg = errText(error)
-      updateLog(id) { $0.err = msg }
-      speaker.stop()
-      setIdle()
-      complain(msg, spoken: "Не получилось получить ответ. \(shortErr(error))")
-      return
+    guard let r = await streamAnswer(req, logId: id, t: t, sn: sn) else { return }
+    history.append(Msg(role: "assistant", text: r.shown))
+    answered = true
+    if sn.s.notes && !sn.s.translate && !r.actions.isEmpty {
+      let msgs = await notes.apply(r.actions)
+      if !msgs.isEmpty { showToast(msgs.joined(separator: ". "), error: msgs.contains { $0.hasPrefix("Уведомления выключены") }) }
     }
     await speaker.waitDone()
     guard t == turn else { return }
@@ -614,15 +633,259 @@ final class Assistant: ObservableObject {
     if store.s.convo && armed { listen(followup: true) } else { setIdle() }
   }
 
-  private func repeatLast() {
-    guard let last = log.last(where: { $0.divider == nil && !$0.a.isEmpty }) else { return }
+  /// Получает ответ модели потоком: показывает в журнале и озвучивает только часть до «===» и служебных строк.
+  /// Возвращает текст для экрана и команды заметок или nil при отмене и ошибке (ошибку уже показали).
+  private func streamAnswer(_ req: ChatRequest, logId id: String, t: Int, sn: Snap) async -> (shown: String, actions: [NoteAction])? {
+    let t0 = Date()
+    phase = .thinking
+    updateNowPlaying()
+    speaker.langs = voiceLangs(sn)
+    speaker.begin(sn.ttsMode, snap: sn)
+    var answer = ""
+    var fed = 0
+    var cut = false
+    do {
+      let stream = Chat.stream(sn, req, onNotice: { [weak self] m in
+        DispatchQueue.main.async { MainActor.assumeIsolated { self?.showToast(m, error: false) } }
+      })
+      for try await d in stream {
+        guard t == turn else { return nil }
+        answer += d
+        let shown = Self.display(answer)
+        updateLog(id) { $0.a = shown }
+        if !cut {
+          let (lim, c) = Self.speakLimit(answer, final: false)
+          if lim > fed { speaker.feed((answer as NSString).substring(with: NSRange(location: fed, length: lim - fed))) }
+          fed = max(fed, lim)
+          cut = c
+        }
+      }
+      guard t == turn else { return nil }
+      if answer.trimmed.isEmpty { throw AppError("Пустой ответ модели") }
+      if !cut {
+        let (lim, c) = Self.speakLimit(answer, final: true)
+        if lim > fed { speaker.feed((answer as NSString).substring(with: NSRange(location: fed, length: lim - fed))) }
+        fed = max(fed, lim)
+        cut = c
+      }
+      speaker.finish()
+      let (clean, actions) = NotesStore.extract(answer)
+      let shown = Self.display(clean)
+      let said = NotesStore.stripTags((answer as NSString).substring(to: fed)).trimmed
+      let ms = Date().timeIntervalSince(t0) * 1000
+      updateLog(id) {
+        $0.a = shown
+        $0.ms = ms
+        $0.say = cut && !said.isEmpty ? said : nil
+      }
+      return (shown, actions)
+    } catch {
+      guard t == turn, !isCancel(error) else { return nil }
+      let msg = errText(error)
+      updateLog(id) { $0.err = msg }
+      speaker.stop()
+      setIdle()
+      complain(msg, spoken: "Не получилось получить ответ. \(shortErr(error))")
+      return nil
+    }
+  }
+
+  /// Сколько символов (UTF-16) ответа можно озвучить: до «===» или «[[». Во время потока придерживает хвост «=» и «[».
+  static func speakLimit(_ s: String, final: Bool) -> (Int, Bool) {
+    let ns = s as NSString
+    var cutAt = NSNotFound
+    for mark in ["===", "[["] {
+      let r = ns.range(of: mark)
+      if r.location != NSNotFound { cutAt = min(cutAt, r.location) }
+    }
+    if cutAt != NSNotFound { return (cutAt, true) }
+    var end = ns.length
+    if !final {
+      var held = 0
+      while end > 0, held < 2 {
+        let c = ns.character(at: end - 1)
+        if c == 61 || c == 91 { end -= 1; held += 1 } else { break }   // «=» и «[»
+      }
+    }
+    return (end, false)
+  }
+
+  /// Текст для экрана: без служебных строк, разделитель «===» становится пустой строкой.
+  static func display(_ s: String) -> String {
+    NotesStore.stripTags(s)
+      .replacingOccurrences(of: #"[ \t]*\n?[ \t]*={3,}[ \t]*\n?"#, with: "\n\n", options: .regularExpression)
+      .trimmed
+  }
+
+  // MARK: Конспект
+
+  /// Начинает долгую запись: лекция, урок, встреча. Расшифровка идёт кусками по ходу записи.
+  func startLecture() {
+    if !armed { arm() }
+    guard phase != .recording else { return }
+    let sn = snap
+    guard sn.hasKey() else {
+      complain("Добавь ключ \(sn.provider.label) в настройках")
+      showSettings = true
+      return
+    }
+    cancelTurn()
+    wake.pause()
+    phase = .recording
+    lecture = LectureState()
+    updateNowPlaying()
+    let t = turn
+    work = Task {
+      if !self.mic.running {
+        do {
+          try AudioSessionCtl.record()
+          try self.mic.start()
+          self.loop.start()
+          self.micInfo = AudioSessionCtl.inputName
+        } catch {
+          guard t == self.turn else { return }
+          self.lecture = nil
+          self.setIdle()
+          self.complain("Не удалось включить микрофон: \(errText(error))", spoken: "Не удалось включить микрофон.")
+          return
+        }
+      }
+      self.mic.startRecording(chunkSec: 45) { [weak self] f, sr, voiced in
+        MainActor.assumeIsolated { self?.lectureChunk(f, sr, voiced) }
+      }
+      await self.earcons.play(.listen)
+    }
+    showToast("Записываю. Можно заблокировать телефон. Закончить — «Готово» или двойное касание очков.", error: false)
+  }
+
+  private func lectureChunk(_ f: [Float], _ sr: Double, _ voiced: Bool) {
+    guard lecture != nil else { return }
+    let idx = lecture!.parts.count
+    lecture!.parts.append("")
+    guard voiced else { return }
+    lecture!.pending += 1
+    let prev = lectureChain
+    let sn = sttSnap
+    lectureChain = Task {
+      await prev?.value
+      let wav = await Task.detached { () -> Data in
+        let (s16, r) = Wav.to16k(f, sr)
+        return Wav.encode(s16, rate: r)
+      }.value
+      var text = ""
+      do {
+        text = try await STT.transcribe(wav, snap: sn)
+      } catch {
+        if !isCancel(error) { self.showToast("Кусок записи не распознался: \(errText(error))", error: true) }
+      }
+      guard self.lecture != nil, idx < self.lecture!.parts.count else { return }
+      self.lecture!.parts[idx] = text
+      self.lecture!.pending -= 1
+    }
+  }
+
+  /// Заканчивает запись, дожидается расшифровки и делает конспект.
+  func finishLecture() {
+    guard phase == .recording, lecture != nil else { return }
+    cancelTurn()
+    let t = turn
+    phase = .transcribing
+    updateNowPlaying()
+    Task { await earcons.play(.send) }
+    work = Task {
+      await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+        self.mic.stopRecording(flush: true) { c.resume() }
+      }
+      await self.lectureChain?.value
+      guard t == self.turn, let lec = self.lecture else { return }
+      self.lecture = nil
+      self.lectureChain = nil
+      let transcript = lec.text.trimmed
+      let mins = max(1, Int((Date().timeIntervalSince(lec.started) / 60).rounded()))
+      if transcript.isEmpty {
+        self.setIdle()
+        self.complain("В записи не удалось разобрать речь", spoken: "Ничего не разобрала.")
+        return
+      }
+      await self.summarize(transcript, minutes: mins, t)
+    }
+  }
+
+  /// Выключение во время записи: сохраняем расшифровку без конспекта.
+  private func abortLecture() {
+    mic.stopRecording(flush: false) {}
+    if let lec = lecture, !lec.text.trimmed.isEmpty {
+      _ = addLog(LogItem(q: "Запись (без конспекта)", a: lec.text, meta: "Конспект", full: lec.text))
+    }
+    lecture = nil
+    lectureChain = nil
+  }
+
+  private func summarize(_ transcript: String, minutes: Int, _ t: Int) async {
+    let sn = snap
+    let id = addLog(LogItem(q: "Конспект · \(minutes) мин", meta: "\(sn.provider.label) · \(sn.model(sn.provider))", full: transcript))
+    let sys = """
+    Ты делаешь конспект по расшифровке лекции, урока, встречи или разговора. Расшифровка получена из речи кусками и может содержать ошибки распознавания — исправляй их по смыслу, ничего не выдумывай.
+    Формат ответа: сначала одно–два предложения — самое главное; их озвучат в очках. Затем отдельная строка ===. Затем подробный конспект для экрана с разделами: «Коротко»; «Главное» — пункты; «Задачи и договорённости» — кто, что и к какому сроку; «Термины и формулы»; «Вопросы на потом». Пустые разделы пропускай.
+    Без markdown: заголовок раздела — отдельной строкой, пункты начинай с «— ». Пиши на языке расшифровки.
+    """
+    let req = ChatRequest(system: sys, msgs: [Msg(role: "user", text: "Расшифровка, \(minutes) мин:\n\n\(transcript)")],
+                          search: false, geo: nil)
+    guard let r = await streamAnswer(req, logId: id, t: t, sn: sn) else { return }
+    // В историю диалога: можно сразу спросить «какие задачи нам дали?».
+    let clip = transcript.count > 30000 ? "…" + String(transcript.suffix(30000)) : transcript
+    history.append(Msg(role: "user", text: "Я записал лекцию или встречу (\(minutes) мин). Расшифровка:\n\(clip)\n\nСделай конспект."))
+    history.append(Msg(role: "assistant", text: r.shown))
+    lastActivity = Date()
+    await speaker.waitDone()
+    guard t == turn else { return }
+    setIdle()
+  }
+
+  // MARK: Напоминания
+
+  private func startReminderLoop() {
+    reminderTask?.cancel()
+    reminderTask = Task { [weak self] in
+      while !Task.isCancelled {
+        self?.checkReminders()
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+      }
+    }
+  }
+
+  /// Пришло время напоминания — проговариваем его в очках, если Линза свободна.
+  private func checkReminders() {
+    guard armed, store.s.notes, phase == .idle, let r = notes.due().first else { return }
+    notes.markSpoken(r.id)
+    _ = addLog(LogItem(q: "Напоминание", a: r.text, meta: "Заметки"))
     cancelTurn()
     let t = turn
     let sn = snap
     phase = .speaking
     updateNowPlaying()
+    work = Task {
+      await self.earcons.play(.ready)
+      guard t == self.turn else { return }
+      self.speaker.langs = []
+      self.speaker.begin(sn.ttsMode, snap: sn)
+      self.speaker.feed("Напоминание: \(r.text)")
+      self.speaker.finish()
+      await self.speaker.waitDone()
+      if t == self.turn { self.setIdle() }
+    }
+  }
+
+  private func repeatLast() {
+    guard phase != .recording, let last = log.last(where: { $0.divider == nil && !$0.a.isEmpty }) else { return }
+    cancelTurn()
+    let t = turn
+    let sn = snap
+    phase = .speaking
+    updateNowPlaying()
+    speaker.langs = voiceLangs(sn)
     speaker.begin(sn.ttsMode, snap: sn)
-    speaker.feed(last.a)
+    speaker.feed(last.say ?? last.a)
     speaker.finish()
     work = Task {
       await self.speaker.waitDone()
@@ -631,6 +894,7 @@ final class Assistant: ObservableObject {
   }
 
   func newDialog() {
+    guard phase != .recording else { return }
     cancelTurn()
     history = []
     pendingImage = nil
@@ -646,14 +910,31 @@ final class Assistant: ObservableObject {
     let f = DateFormatter()
     f.locale = Locale(identifier: "ru_RU")
     f.dateFormat = "EEEE, d MMMM yyyy, HH:mm"
-    let base = store.s.sys.trimmed.isEmpty ? defaultSystemPrompt : store.s.sys.trimmed
-    var s = base + "\n\nСейчас \(f.string(from: Date())), часовой пояс \(TimeZone.current.identifier)."
-    if store.s.geo, let line = Geo.shared.promptLine { s += " " + line }
+    let st = store.s
+    if st.translate {
+      return """
+      Ты — переводчик в умных очках. Человек слышит перевод через динамики очков.
+      Если реплика на русском — переведи её на язык: \(langName(st.translateTo)). Если реплика на любом другом языке — переведи её на русский.
+      Выводи только перевод: без пояснений, кавычек, транскрипции и пометок вроде «Перевод:». Переводи естественно, как сказал бы носитель языка, сохраняй смысл, тон и вежливость.
+      Если приложено фото — переведи текст на нём на русский (а русский текст — на язык: \(langName(st.translateTo))).
+      Реплика распознана из речи и может содержать ошибки — угадывай смысл.
+      """
+    }
+    let base = st.sys.trimmed.isEmpty ? defaultSystemPrompt : st.sys.trimmed
+    var s = base
+    if st.detailed {
+      s += "\n\nРежим подробных решений. Если просят решить задачу, пример или уравнение, что-то рассчитать, объяснить или разобрать: сначала одно–два предложения с итоговым ответом — их озвучат. Затем отдельная строка ===. После неё — подробное решение для экрана: по шагам, с формулами и промежуточными вычислениями. Формулы пиши простым текстом: x^2, sqrt(2), дроби через /. Для экрана можно использовать нумерованные шаги. Если вопрос простой и разбор не нужен — отвечай как обычно, без ===."
+    } else {
+      s += "\n\nЕсли просят решить задачу или пример — дай итоговый ответ и, если нужно, одну короткую фразу пояснения, без расписывания шагов."
+    }
+    s += "\n\nСейчас \(f.string(from: Date())), часовой пояс \(TimeZone.current.identifier)."
+    if st.geo, let line = Geo.shared.promptLine { s += " " + line }
+    if st.notes { s += "\n\n" + notes.promptBlock() }
     return s
   }
 
   private func historyForModel() -> [Msg] {
-    var h = Array(history.suffix(20))
+    var h = Array(history.suffix(store.s.translate ? 6 : 20))
     while let f = h.first, f.role != "user" { h.removeFirst() }
     let lastImg = h.lastIndex { $0.image != nil }
     return h.enumerated().map { i, m in

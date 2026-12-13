@@ -20,7 +20,12 @@ struct ContentView: View {
               if !store.snapshot().hasKey() { setupCard }
               lens.id("top")
               status
-              controls
+              if a.phase == .recording, let l = a.lecture {
+                recordingCard(l)
+              } else {
+                controls
+                modes
+              }
               if let img = a.pendingImage, let ui = UIImage(data: img) { pending(ui) }
               journal
             }
@@ -155,6 +160,7 @@ struct ContentView: View {
     case .idle: return "eyeglasses"
     case .listening: return "waveform"
     case .speaking: return "speaker.wave.2.fill"
+    case .recording: return "record.circle"
     default: return "ellipsis"
     }
   }
@@ -190,6 +196,7 @@ struct ContentView: View {
         tileLabel("Галерея", "photo.on.rectangle")
       }
       .buttonStyle(.plain)
+      tile("Конспект", "waveform.badge.mic") { a.startLecture() }
       tile("Заново", "arrow.counterclockwise") { a.newDialog() }
       if a.armed {
         tile("Стоп", "stop.fill", tint: Theme.error) { a.disarm() }
@@ -205,12 +212,90 @@ struct ContentView: View {
   private func tileLabel(_ title: String, _ icon: String, tint: Color = .white) -> some View {
     VStack(spacing: 6) {
       Image(systemName: icon).font(.system(size: 20, weight: .medium)).foregroundStyle(tint)
-      Text(title).font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(.white.opacity(0.85))
+      Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white.opacity(0.85))
     }
     .frame(maxWidth: .infinity, minHeight: 64)
     .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
     .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.05)))
     .contentShape(RoundedRectangle(cornerRadius: 18))
+  }
+
+  // MARK: Режимы
+
+  private var modes: some View {
+    HStack(spacing: 8) {
+      Picker("Ответы", selection: $store.s.detailed) {
+        Text("Коротко").tag(false)
+        Text("Подробно").tag(true)
+      }
+      .pickerStyle(.segmented)
+      .disabled(store.s.translate)
+      .opacity(store.s.translate ? 0.4 : 1)
+      HStack(spacing: 0) {
+        Button {
+          store.s.translate.toggle()
+          a.showToast(store.s.translate ? "Переводчик: русский ↔ \(langName(store.s.translateTo))" : "Переводчик выключен", error: false)
+        } label: {
+          Label("Перевод", systemImage: "character.bubble")
+            .font(.footnote.weight(.semibold))
+            .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 7)
+        }
+        Menu {
+          ForEach(translateLangs) { l in
+            Button {
+              store.s.translateTo = l.code
+              store.s.translate = true
+            } label: {
+              if store.s.translateTo == l.code { Label(l.name.capitalized, systemImage: "checkmark") } else { Text(l.name.capitalized) }
+            }
+          }
+        } label: {
+          HStack(spacing: 2) {
+            Text(store.s.translateTo.uppercased())
+            Image(systemName: "chevron.down").font(.caption2)
+          }
+          .font(.footnote.weight(.semibold))
+          .padding(.trailing, 12).padding(.leading, 4).padding(.vertical, 7)
+        }
+      }
+      .foregroundStyle(store.s.translate ? Theme.bg : .white)
+      .background(store.s.translate ? Theme.accent : Theme.card, in: Capsule())
+      .overlay(Capsule().stroke(Color.white.opacity(0.06)))
+      .fixedSize()
+    }
+  }
+
+  private func recordingCard(_ l: LectureState) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 8) {
+        Circle().fill(Theme.error).frame(width: 10, height: 10)
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+          Text(Self.clock(ctx.date.timeIntervalSince(l.started)))
+            .font(.title3.weight(.semibold)).monospacedDigit()
+        }
+        Spacer()
+        if l.pending > 0 {
+          ProgressView().scaleEffect(0.8)
+          Text("расшифровываю").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      Text(l.text.isEmpty ? "Расшифровка появится примерно через минуту после начала." : "…" + String(l.text.suffix(500)))
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button { a.finishLecture() } label: {
+        Label("Готово — сделать конспект", systemImage: "checkmark").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+      }
+      .buttonStyle(.borderedProminent)
+    }
+    .padding(16)
+    .background(Theme.cardHi, in: RoundedRectangle(cornerRadius: 22))
+    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.error.opacity(0.35)))
+  }
+
+  static func clock(_ t: TimeInterval) -> String {
+    let s = max(0, Int(t))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
   }
 
   private func pending(_ ui: UIImage) -> some View {
@@ -287,6 +372,7 @@ struct LogCard: View {
   let item: LogItem
   let big: Bool
   @State private var expanded = false
+  @State private var showFull = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: big ? 10 : 6) {
@@ -321,10 +407,26 @@ struct LogCard: View {
           .lineLimit(big || expanded ? nil : 3)
           .textSelection(.enabled)
       }
+      if let full = item.full, big || expanded {
+        Button {
+          withAnimation(.easeOut(duration: 0.15)) { showFull.toggle() }
+        } label: {
+          Label(showFull ? "Скрыть расшифровку" : "Расшифровка записи", systemImage: "text.alignleft").font(.footnote.weight(.medium))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.accent)
+        if showFull {
+          Text(full).font(.footnote).foregroundStyle(.white.opacity(0.7)).textSelection(.enabled)
+        }
+      }
       HStack {
         Text(item.meta).lineLimit(1)
         if let ms = item.ms { Text("· \(String(format: "%.1f", ms / 1000)) с") }
         Spacer()
+        if (big || expanded) && !item.a.isEmpty {
+          ShareLink(item: shareText) { Image(systemName: "square.and.arrow.up") }
+            .foregroundStyle(.secondary)
+        }
         Text(item.t, style: .time)
       }
       .font(.caption2)
@@ -336,6 +438,12 @@ struct LogCard: View {
     .overlay(RoundedRectangle(cornerRadius: big ? 22 : 16).stroke(Color.white.opacity(big ? 0.08 : 0.04)))
     .contentShape(Rectangle())
     .onTapGesture { if !big || item.err != nil { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } }
+  }
+
+  private var shareText: String {
+    var s = item.q + "\n\n" + shown(item.a)
+    if let f = item.full { s += "\n\nРасшифровка:\n" + f }
+    return s
   }
 
   /// Первая фраза ошибки — подробности по нажатию.
