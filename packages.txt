@@ -1,0 +1,16 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -resolvePackageDependencies -project Linza.xcodeproj -scheme Linza
+
+Resolve Package Graph
+
+Fetching from https://github.com/meta/meta-wearables-dat-ios
+
+Creating working copy of package ‘meta-wearables-dat-ios’
+
+Checking out 1.1.0 of package ‘meta-wearables-dat-ios’
+
+
+Resolved source packages:
+  MetaWearablesDAT: https://github.com/meta/meta-wearables-dat-ios @ 1.1.0
+
+resolved source packages: MetaWearablesDAT
