@@ -1,0 +1,4 @@
+Command line invocation:
+    /Applications/Xcode_26.3.app/Contents/Developer/usr/bin/xcodebuild -resolvePackageDependencies -project Linza.xcodeproj -scheme Linza
+
+resolved source packages: 

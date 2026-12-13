@@ -1,0 +1,5 @@
+run=19 sha=b65d7d1874328bf42e38f0bdeaf9ac7391fa3c7e
+bundle_id=io.github.wn3r1337-pixel.linza
+unsigned=success
+testflight=skipped
+secrets: asc_key_id=no issuer=no p8=no team=no

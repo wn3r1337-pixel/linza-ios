@@ -1,0 +1,9 @@
+Xcode 26.3
+Build version 17C529
+swift-driver version: 1.127.15 Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)
+Target: x86_64-apple-macosx15.0
+ProductName:		macOS
+ProductVersion:		15.8.3
+BuildVersion:		24H241
+swift=6.2
+glasses_sdk=off (Swift 6.2 < 6.3)
